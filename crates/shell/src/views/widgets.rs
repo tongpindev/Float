@@ -2,11 +2,10 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Showing, Units};
-use smooth_core::date::{Date, DAY};
+use smooth_core::config::{Island, Units};
+use smooth_core::date::Date;
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
-use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
@@ -36,7 +35,6 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (n.min(most) as f32 * 236.0 + 20.0, (n.div_ceil(most) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -76,7 +74,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
-        Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -208,214 +205,6 @@ pub fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
         Rain => tr("Rain"),
         Snow => tr("Snow"),
         Storm => tr("Storm"),
-    }
-}
-
-/// What a limit is on, in words.
-pub fn window_name(w: &Window) -> String {
-    match w.length / DAY {
-        _ if !w.label.is_empty() => &w.label,
-        _ if w.length == 0 => tr("Limit"),
-        0 | 1 => tr("Session"),
-        2..=10 => tr("Week"),
-        _ => tr("Month"),
-    }
-    .to_string()
-}
-/// The accounts of the panel.
-fn plans(st: &State) -> impl Iterator<Item = &Plan> {
-    st.accounts.iter().zip(seats(&st.cfg.ai, &st.accounts)).filter(|x| x.1 != Showing::Hidden).map(|x| x.0)
-}
-const GAP: f32 = 10.0;
-const HEAD: f32 = 30.0;
-const LIMIT: f32 = 44.0;
-const LINE: f32 = 20.0;
-/// Two limits side by side.
-const PAIR: f32 = 32.0;
-/// The worst that is about to happen to an account.
-fn trouble(p: &Plan, now: i64) -> Option<String> {
-    let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
-    soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
-}
-fn plan_height(p: &Plan, now: i64) -> f32 {
-    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + p.balance.is_some() as u8;
-    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE
-}
-/// The accounts of the panel by service.
-fn groups(st: &State) -> Vec<Vec<&Plan>> {
-    let mut all: Vec<Vec<&Plan>> = vec![];
-    for p in plans(st) {
-        match all.iter_mut().find(|g| g[0].maker == p.maker) {
-            Some(g) => g.push(p),
-            None => all.push(vec![p]),
-        }
-    }
-    all
-}
-/// An account that is alone and called like its service needs no line for its name.
-fn named(group: &[&Plan]) -> bool {
-    group.len() > 1 || group[0].name != group[0].maker
-}
-const NEXT: f32 = 8.0;
-fn group_height(group: &[&Plan]) -> f32 {
-    let line = if named(group) { LINE } else { 0.0 };
-    26.0 + HEAD + group.iter().map(|p| line + p.windows.len().div_ceil(2) as f32 * PAIR + NEXT).sum::<f32>() - NEXT
-}
-fn plans_height(st: &State) -> f32 {
-    // The scroll extent and the space reserved by size() must agree. A gap
-    // belongs between cards, never after the last one.
-    let now = utc(st);
-    let all: Vec<f32> = if st.cfg.ai.grouped { groups(st).iter().map(|g| group_height(g)).collect() } else { plans(st).map(|p| plan_height(p, now)).collect() };
-    all.iter().sum::<f32>() + GAP * all.len().saturating_sub(1) as f32
-}
-
-fn limits(ui: &mut Ui, mut a: Rect) {
-    let st = ui.st;
-    let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
-    let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
-    let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
-    title(ui, &mut a, tr("AI limits"), "");
-    ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
-    a.cut_top(4.0);
-    if plans(st).next().is_none() {
-        let foot = a.cut_bottom(36.0);
-        ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
-        ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
-        return;
-    }
-    ui.out.body = Some((a, plans_height(st)));
-}
-/// The card of a service, with its icon. What is left of its first line, and what is below.
-fn service(ui: &mut Ui, r: Rect, maker: &str) -> (Rect, Rect) {
-    let st = ui.st;
-    ui.card(r);
-    let mut q = r.inset(15.0, 13.0);
-    let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
-    h.h = 22.0;
-    // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(maker)));
-    let icon = h.cut_left(22.0);
-    match app {
-        Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
-        None if super::marks::known(maker).is_some() => super::marks::draw(ui.p, maker, icon.center(18.0, 18.0), ui.c.text),
-        None => letter(ui.p, &ui.c, maker, icon),
-    }
-    h.cut_left(9.0);
-    (h, q)
-}
-fn old(p: &Plan, now: i64) -> Option<String> {
-    (now - p.seen > 1800).then(|| tr("Last seen {} ago").replace("{}", &span(now - p.seen)))
-}
-/// How full a limit is, and where an even pace would be by now.
-fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
-    let (c, v, ai) = (&ui.c, w.used / 100.0, &ui.st.cfg.ai);
-    let (shown, round) = (ai.shown(v), bar.h / 2.0);
-    ui.p.fill(bar, round, load_track(c, v));
-    if shown > 0.0 {
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * shown.min(1.0)).max(bar.h), bar.h), round, load_color(c, v));
-    }
-    if let Some(g) = w.gone(utc(ui.st)) {
-        let x = bar.x + bar.w * ai.shown(g);
-        ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, bar.h + 4.0), 1.0, c.text.alpha(0.55));
-    }
-}
-fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
-    let (st, c, now) = (ui.st, ui.c, utc(ui.st));
-    let (mut head, mut q) = service(ui, r, &group[0].maker);
-    let named = named(group);
-    if !named {
-        rest(ui, &mut head, group[0], 14.0);
-    }
-    ui.text(&group[0].maker, head, 14.0, 600, c.text);
-    for p in group {
-        if named {
-            let mut l = q.cut_top(LINE);
-            rest(ui, &mut l, p, 13.0);
-            ui.text(&p.name, l, 13.0, 600, c.text);
-        }
-        for pair in p.windows.chunks(2) {
-            for (w, r) in pair.iter().zip(q.cut_top(PAIR).columns(2, 14.0)) {
-                let w = w.current(now);
-                let v = w.used / 100.0;
-                let mut t = rect(r.x, r.y, r.w, 20.0);
-                // There is no room to say when it will be over, only that it will be too early.
-                let col = if v > 0.8 { load_color(&c, v) } else { w.runs_out(now).map_or(c.text, |_| c.warn) };
-                ui.right(&percent(st.cfg.ai.shown(v)), t.cut_right(40.0), 12.5, 600, col);
-                let name = window_name(&w);
-                let long = ui.p.measure(&name, 12.5, 400) + 6.0;
-                ui.text(&name, t.cut_left(long), 12.5, 400, c.dim);
-                // Of a limit on spending the sum says more than the time.
-                let more = w.money(st.cfg.ai.shown(v)).map(|m| m.text()).or_else(|| (w.resets_at > now).then(|| span(w.resets_at - now)));
-                ui.text(&more.unwrap_or_default(), t, 12.0, 400, c.faint);
-                limit_bar(ui, rect(r.x, r.y + 22.0, r.w, 5.0), &w);
-            }
-        }
-        q.cut_top(NEXT);
-    }
-}
-/// What there is to say about an account besides its limits, at the end of its line, as far as its name leaves room.
-fn rest(ui: &Ui, line: &mut Rect, p: &Plan, size: f32) {
-    let name = ui.p.measure(&p.name, size, 600) + 8.0;
-    let c = &ui.c;
-    let balance = p.balance.as_ref().map(|b| (b.text(), if b.amount > 0.0 { c.text } else { c.bad }));
-    let spare = (p.spare > 0).then(|| (plural(p.spare as u64, "reset left to use", "resets left to use"), c.dim));
-    for (t, col) in [balance, spare, old(p, utc(ui.st)).map(|t| (t, c.faint))].into_iter().flatten() {
-        let w = ui.p.measure(&t, 12.0, 400) + 4.0;
-        if line.w < name + w {
-            break;
-        }
-        ui.right(&t, line.cut_right(w), 12.0, 400, col);
-        line.cut_right(8.0);
-    }
-}
-fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
-    let (st, c, now) = (ui.st, ui.c, utc(ui.st));
-    let (mut h, mut q) = service(ui, r, &p.maker);
-    if let Some(old) = old(p, now) {
-        let w = ui.p.measure(&old, 11.5, 400) + 4.0;
-        ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);
-    }
-    let w = ui.p.measure(&p.name, 14.0, 600).min(h.w) + 7.0;
-    ui.text(&p.name, h.cut_left(w), 14.0, 600, c.text);
-    if p.name != p.maker {
-        ui.text(&p.maker, h, 12.0, 400, c.faint);
-    }
-    for w in &p.windows {
-        let mut l = q.cut_top(LIMIT);
-        let w = w.current(now);
-        let v = w.used / 100.0;
-        let shown = st.cfg.ai.shown(v);
-        let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
-        let left = w.resets_at - now;
-        let when = match left {
-            _ if w.resets_at == 0 => String::new(),
-            1.. => tr("resets in {}").replace("{}", &span(left)),
-            _ => tr("just reset").into(),
-        };
-        let long = ui.p.measure(&when, 12.0, 400) + 6.0;
-        ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
-        let name = window_name(&w);
-        let long = ui.p.measure(&name, 13.0, 400) + 8.0;
-        ui.text(&name, t.cut_left(long), 13.0, 400, c.dim);
-        if let Some(m) = w.money(shown) {
-            ui.text(&words(&st.cfg.ai).replace("{}", &m.text()), t, 12.0, 400, c.faint);
-        }
-        limit_bar(ui, rect(l.x, l.y + 5.0, l.w, 7.0), &w);
-    }
-    if let Some(b) = &p.balance {
-        let mut l = q.cut_top(LINE);
-        let b = (b.text(), if b.amount > 0.0 { c.text } else { c.bad });
-        let w = ui.p.measure(&b.0, 13.0, 600) + 4.0;
-        ui.right(&b.0, l.cut_right(w), 13.0, 600, b.1);
-        ui.text(tr("Balance"), l, 13.0, 400, c.dim);
-    }
-    if let Some(t) = trouble(p, now) {
-        ui.text(&t, q.cut_top(LINE), 12.0, 400, c.warn);
-    }
-    if p.spare > 0 {
-        ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
     }
 }
 
@@ -591,24 +380,6 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
-    if *w == What::Widget(Island::Ai) {
-        if st.cfg.ai.grouped {
-            for g in groups(st) {
-                group(ui, a.cut_top(group_height(&g)), &g);
-                a.cut_top(GAP);
-            }
-            return;
-        }
-        let all: Vec<_> = plans(st).cloned().collect();
-        let now = utc(st);
-        for (i, p) in all.iter().enumerate() {
-            if i > 0 {
-                a.cut_top(GAP);
-            }
-            plan(ui, a.cut_top(plan_height(p, now)), p);
-        }
-        return;
-    }
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
     }
@@ -633,35 +404,6 @@ mod tests {
     use super::*;
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
-
-    #[test]
-    fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {
-        let mut st = example();
-        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-        let panel = What::Widget(Island::Ai);
-        assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + 210.0);
-        for i in 1..=5 {
-            let w = Window { used: 87.0, resets_at: utc(&st) + 4000, length: 7200, ..Default::default() };
-            st.accounts.push(Plan { id: i.to_string(), windows: vec![w], spare: 1, ..Default::default() });
-            let cards = i as f32 * (26.0 + HEAD + LIMIT + 2.0 * LINE) + (i - 1) as f32 * GAP;
-            assert_eq!(plans_height(&st), cards);
-            assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + cards);
-        }
-        assert_eq!(size(&st, Ctx { h: 520.0, ..ctx }, &panel).1, 430.0);
-        st.cfg.ai.accounts.insert("5".into(), Showing::Hidden);
-        assert_eq!(plans(&st).count(), 4);
-        assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + plans_height(&st));
-    }
-
-    #[test]
-    fn accounts_of_one_service_share_a_card() {
-        let mut st = example();
-        st.cfg.ai.grouped = true;
-        let plan = |name: &str, maker: &str, n| Plan { id: name.into(), name: name.into(), maker: maker.into(), windows: vec![Window::default(); n], ..Default::default() };
-        st.accounts = vec![plan("Claude", "Claude", 3), plan("Codex", "Codex", 2), plan("Claude work", "Claude", 2)];
-        assert_eq!(groups(&st).iter().map(|g| (g[0].maker.as_str(), g.len(), named(g))).collect::<Vec<_>>(), [("Claude", 2, true), ("Codex", 1, false)]);
-        assert_eq!(plans_height(&st), 2.0 * (26.0 + HEAD) + GAP + 2.0 * LINE + 4.0 * PAIR + NEXT);
-    }
 
     #[test]
     fn the_weather_fits_and_each_day_can_be_chosen() {

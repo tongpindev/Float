@@ -1,17 +1,14 @@
 //! Settings. Each page is a list of rows; every change applies at once.
-use super::bar::{limit, utc};
 use super::welcome::mark;
-use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
-use smooth_core::i18n::{english, percent, plural, tr};
+use smooth_core::i18n::{english, percent, tr};
 use smooth_core::release::Version;
 use smooth_core::search::mentions;
 use smooth_core::stash::Stash;
 use smooth_core::tasks::Aside;
-use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -33,7 +30,6 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
-        Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -289,11 +285,6 @@ pub fn at_rest() -> [(AtRest, &'static str); 6] {
     ]
 }
 
-/// How much of the limits the bar can show.
-pub fn details() -> [(Detail, &'static str); 5] {
-    [(Detail::Rings, tr("Only rings")), (Detail::Apart, tr("A ring for each account")), (Detail::Numbers, tr("Numbers")), (Detail::Marks, tr("Symbols too")), (Detail::Names, tr("Names too"))]
-}
-
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -301,7 +292,6 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Desktops => tr("Virtual desktops"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
-        Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
@@ -449,7 +439,6 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -485,7 +474,6 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Search => search(l),
         Page::Alerts => alerts(l),
         Page::Keys => keys(l),
-        Page::Ai => ai(l),
         Page::Feeds => feeds(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
@@ -1016,7 +1004,7 @@ fn alerts(l: &mut List) {
     l.section("T3 Code");
     l.pick(
         tr("Agents"),
-        if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
+        if st.found.t3 { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
         picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
     );
     if st.found.copilot || cfg.alerts.copilot != Agents::Off {
@@ -1088,110 +1076,6 @@ fn keys(l: &mut List) {
         }
     }
     l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
-}
-
-/// How it went when a program was asked for its limits.
-fn asked(o: Outcome, who: Who) -> String {
-    match o {
-        Outcome::None | Outcome::Limits => tr("Starts it for a moment now and then. That costs nothing from the limit"),
-        Outcome::Missing if who == Who::Claude => tr("Claude Code was not found on this computer"),
-        Outcome::Missing => tr("Codex was not found on this computer"),
-        Outcome::Old => tr("Your Claude Code is too old for this. Please update it"),
-        Outcome::Silent => return tr("{} did not answer. Smooth will try again").replace("{}", if who == Who::Claude { "Claude Code" } else { "Codex" }),
-        Outcome::Nothing => tr("It named no limits. Is it up to date and signed in with a plan?"),
-        Outcome::Spent => tr("Stopped until Smooth restarts, as asking was not free"),
-    }
-    .into()
-}
-fn ai(l: &mut List) {
-    let st = l.ui.st;
-    let cfg = &st.cfg;
-    l.section(tr("Where the numbers come from"));
-    match st.found.t3 {
-        Some(n) => {
-            let sub = if cfg.ai.t3 { format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")) } else { tr("Nothing is read").into() };
-            l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
-        }
-        None => {
-            l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
-        }
-    }
-    if cfg.ai.orca || st.found.orca.is_some() {
-        let sub = match st.found.orca {
-            Some(n) if cfg.ai.orca => format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")),
-            _ => tr("Nothing is read").into(),
-        };
-        l.toggle("Orca", &sub, cfg.ai.orca, |c| c.ai.orca ^= true);
-    }
-    let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
-        (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
-        (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
-        (false, _, true) => (Claude::Off, tr("Nothing is read")),
-        // It is asked instead of connected.
-        (true, ..) if cfg.ai.ask_claude => (Claude::Code, tr("Reads your limits from Claude Code, never your account")),
-        _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
-    };
-    let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
-    ways.retain(|w| w.1 != Claude::App || st.found.claude);
-    l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
-    l.toggle(tr("Ask Claude Code for its limits"), &asked(st.found.asked[Who::Claude as usize], Who::Claude), cfg.ai.claude && cfg.ai.ask_claude, |c| {
-        c.ai.ask_claude = !(c.ai.claude && c.ai.ask_claude);
-        c.ai.claude |= c.ai.ask_claude;
-    });
-    l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| {
-        c.ai.codex ^= true;
-        c.ai.ask_codex &= c.ai.codex;
-    });
-    l.toggle(tr("Ask Codex for its limits"), &asked(st.found.asked[Who::Codex as usize], Who::Codex), cfg.ai.codex && cfg.ai.ask_codex, |c| {
-        c.ai.ask_codex = !(c.ai.codex && c.ai.ask_codex);
-        c.ai.codex |= c.ai.ask_codex;
-    });
-    for (i, s) in cfg.ai.sources.iter().enumerate() {
-        let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
-        let sub = match st.found.own.get(i) {
-            Some(0) => tr("No limits in there").to_string(),
-            Some(n) => plural(*n as u64, "account with limits", "accounts with limits"),
-            None => String::new(),
-        };
-        let gone = s.clone();
-        l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
-    }
-    l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
-    l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
-    if !st.accounts.is_empty() {
-        l.section(tr("Accounts"));
-        for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-            let left = match &p.shown(&cfg.ai, utc(st))[..] {
-                [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
-                [w] => limit(&cfg.ai, w.used),
-                all => all.iter().map(|w| super::bar::percent(cfg.ai.shown(w.used / 100.0))).collect::<Vec<_>>().join(" · "),
-            };
-            let sub = [&p.maker, &left].into_iter().filter(|s| !s.is_empty() && **s != p.name).cloned().collect::<Vec<_>>().join(", ");
-            let to = |s: Showing| -> Change {
-                let id = p.id.clone();
-                Rc::new(move |c: &mut Config| {
-                    c.ai.accounts.insert(id.clone(), s);
-                })
-            };
-            l.pick(&p.name, &sub, &[(tr("On the bar"), Showing::Bar), (tr("In the panel"), Showing::Panel), (tr("Hidden"), Showing::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
-        }
-    }
-    l.section(tr("On the bar"));
-    let all = details();
-    let widest = all.iter().map(|d| l.ui.p.measure(d.1, 13.0, 600)).fold(0.0, f32::max);
-    let label = all.iter().find(|d| d.0 == cfg.ai.detail).map_or("", |d| d.1);
-    l.select(tr("How much to show"), tr("A click always shows everything"), label, widest, Menu::Limits);
-    l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
-    l.toggle(tr("Session and week together"), tr("Each account has a ring of its own, the session around the week"), cfg.ai.both, |c| c.ai.both ^= true);
-    if !cfg.ai.both {
-        l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-    }
-    l.toggle(tr("Accounts of one service together"), tr("In short lines, for those who have many"), cfg.ai.grouped, |c| c.ai.grouped ^= true);
-    let on = cfg.bar.zone(Island::Ai).is_some();
-    let sub = l.room(Island::Ai);
-    l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Ai, (!on).then_some(Zone::Middle)))));
-    l.section(tr("Notifications"));
-    l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
 }
 
 fn feeds(l: &mut List) {
@@ -1275,9 +1159,6 @@ fn about(l: &mut List) {
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }
 
-/// Limits from anywhere, in the format of `usage::own`.
-const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
-
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
@@ -1351,8 +1232,6 @@ mod tests {
             "weather.town",
             "feeds.github",
             "feeds.calendars",
-            "ai.sources",
-            "ai.accounts",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();

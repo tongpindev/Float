@@ -692,24 +692,6 @@ impl App {
                 self.close(false);
                 jobs::load_settings(&self.link);
             }
-            Act::Claude(to) => {
-                let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
-                match &done {
-                    Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Ok(()) => {}
-                    Err(e) => self.say(tr("That did not work"), e),
-                }
-                if done.is_ok() || to == Claude::Off {
-                    self.set(|c| {
-                        c.ai.claude = to != Claude::Off;
-                        // Off is off: nothing is started either.
-                        c.ai.ask_claude &= c.ai.claude;
-                    });
-                }
-                self.after(Tick::Limits, 0);
-                self.st.claude_ready = crate::install::claude_ready();
-                self.dirty |= topic::VIEW | topic::LIMITS;
-            }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
@@ -1002,23 +984,6 @@ impl App {
                 } else if !from.is_empty() {
                     let path = from.contains('\\') || from.starts_with("file://") || (!from.contains("://") && from.contains('/'));
                     self.say(tr(if path { "There is no such file" } else { "Only addresses that start with https:// work" }), "");
-                }
-            }
-            Field::Limits => {
-                // Explorer copies paths in quotes.
-                let from = text.trim().trim_matches('"').to_string();
-                if from.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if from.starts_with("https://") || std::path::Path::new(&from).is_file() {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| {
-                        if !c.ai.sources.contains(&from) {
-                            c.ai.sources.push(from)
-                        }
-                    });
-                } else if !from.is_empty() {
-                    self.say(tr("There is no such file"), &from);
                 }
             }
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),

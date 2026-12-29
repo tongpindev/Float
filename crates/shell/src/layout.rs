@@ -544,7 +544,7 @@ mod tests {
     #[test]
     fn an_open_widget_survives_a_tighter_bar() {
         let sh = shared();
-        for i in [Island::ScreenTime, Island::Ai, Island::Wallpaper] {
+        for i in [Island::ScreenTime, Island::Github, Island::Wallpaper] {
             let (mut ctx, mut st) = screen(1920.0, 1080.0);
             st.cfg.bar.order = vec![Island::Apps, Island::Pill, i, Island::Status];
             let row = islands(&st, &sh, &mut ctx, None);
@@ -597,11 +597,12 @@ mod tests {
     #[test]
     fn panels_follow_their_island() {
         let sh = shared();
-        let (mut ctx, st) = screen(1920.0, 1080.0);
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.order.push(Island::Github);
         let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 615.0))));
         let rest = islands(&st, &sh, &mut ctx, None);
         let at = |places: &[(Island, Rect)], i| places.iter().find(|p| p.0 == i).unwrap().1;
-        for (what, i) in [(What::Weather, Island::Status), (What::Widget(Island::Ai), Island::Ai)] {
+        for (what, i) in [(What::Weather, Island::Status), (What::Widget(Island::Github), Island::Github)] {
             let (old, new) = (at(&open, i), at(&rest, i));
             assert_ne!(old, new, "an open panel moves its neighbours");
             assert_eq!(anchored(&what, old, &rest), new);
@@ -810,7 +811,7 @@ mod tests {
         assert_eq!(no_room(&st, &sh, ctx), [], "an empty group of tray icons does not count");
         st.cfg.bar.order = Island::ALL.to_vec();
         let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
-        assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
+        assert!(lost.contains(&Island::Wallpaper) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
     }
     #[test]
     fn the_bar_keeps_its_distance() {

@@ -27,8 +27,7 @@ Not released yet. This is what is in so far; more is on its way.
 - In Start, the right arrow reaches what can be done with a result, such as running it as administrator.
 - Dates work when you add an event or a to-do, in every language: "Dentist 5 January", "Trip May 5, 2028", "Zahnarzt am 5. Januar um 15 Uhr".
 - The wheel turns the calendar of the home panel, by weeks or by months.
-- AI limits: accounts of T3 Code are found when it works in WSL, too, and a click on a notification of the Claude app opens the session it came
-  from.
+- A click on a notification of the Claude app opens the session it came from.
 - The bar has a left and a right end now. Drag any island there, also the pill and the clock, or choose its place under Settings → Islands.
   What stays in the middle is still centred.
 - A layout "As in Windows" under Settings → Bar puts Start and the apps on the left, and the clock and the rest on the right. "Reset the
@@ -142,20 +141,6 @@ Not released yet. This is what is in so far; more is on its way.
 - Live glass on Windows 10, from version 2004 on.
 - A recycle bin at the end of the apps: click to open it, drop files on it, empty it from its menu. (Settings → Apps and windows, off)
 - A page of the settings, or all of them, can be put back to how they were at first. What you pinned, hid or named stays.
-- AI limits can show the session and the week of each account together: one ring around the other, two numbers beside them (Settings → AI
-  limits, off by default).
-- On the bar, choose between one ring, a ring for each account, numbers, numbers with the symbol of the service, or its name. A right click
-  on the island changes it too.
-- Smooth can ask Claude Code and Codex themselves how much is left, so the numbers stay right without a terminal. It starts them hidden, for
-  a moment, now and then, and never touches your sign-in (off by default).
-- Several accounts of Claude Code each show their own limits, named after the folder they are kept in.
-- The spending limit of Claude Enterprise shows with the sum that is left.
-- Services you pay by use can show what is left in money, such as "$12.40 left". The answers of DeepSeek and OpenRouter to a question for
-  the balance work as they are; the key stays with your own script.
-- Limits that Orca keeps on this PC can be shown (off by default).
-- What `agy usage --json` of Antigravity prints can be saved to a file and shown. Smooth does not start it, because Google does not want
-  other programs to.
-- With many accounts, the panel can put those of one service together in short lines (off by default).
 - The pill can tell when a session of GitHub Copilot or OpenCode is done or has a question, and a click opens it. OpenChamber is included
   (Settings → Notifications, off by default).
 - The bar can stand upright at the left or the right edge of the screen: Settings → Bar → Place on the screen. The islands stand below each
@@ -235,13 +220,14 @@ Not released yet. This is what is in so far; more is on its way.
 - The settings say why the glass is solid when transparency is switched off in Windows.
 - Buttons with nothing but an icon say what they do when you point at them.
 - The GitHub panel shows what you did in the last 7 and the last 30 days.
-- A file with limits of your own is read again as soon as it changes, not only every few minutes.
 - A click on a notification goes where the program wants it to, such as to the conversation, and not only to its window. Programs that name
   nobody to tell are brought forward as before.
 
 ### Removed
 
 - The islands for memory, processor, graphics card, disks and network, with their panels. The Task Manager is a right-click on the bar away.
+- AI limits: the island, its panel and its page of the settings. Smooth no longer reads or asks how much of a plan is used. If you had connected
+  Claude Code, it gives your own status line back when it starts. The pill still tells about agents.
 
 ### Fixed
 
@@ -279,8 +265,6 @@ Not released yet. This is what is in so far; more is on its way.
 - A timer of ".5h" takes half an hour and not five.
 - "1h 30" and "1:30:00" work as timers too, and a button starts what you typed.
 - Networks whose key has 64 hexadecimal digits can be joined, and a second attempt to join is no longer undone by the first.
-- AI limits: the limits of Claude are right when the Claude app comes as a package of Windows, the newest reading of Codex counts, and readings
-  that make no sense are left out.
 - The calculator takes capital letters and `ln(e)`, and gives no answer to sums that divide by zero on the way.
 - The colours and the wallpaper in the pill follow at once when the wallpaper changes.
 - The last two icons missing on Windows 10 are there.

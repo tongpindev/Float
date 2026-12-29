@@ -52,7 +52,7 @@ everything the others have. At the top of a file:
   stands between the day and the month ("5 de enero"). `@add_date_joiners` go with a date, but not with other days and times ("no dia 5 de março"),
   and `@add_year` stands behind a year. Leave out what the language does not have.
 
-Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
+Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-alerts`.
 The command names the texts that were cut.
 
 ## Making a release

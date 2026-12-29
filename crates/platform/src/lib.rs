@@ -4,7 +4,6 @@
 //! Nothing here knows about the interface.
 pub mod agents;
 pub mod apps;
-pub mod ask;
 pub mod audio;
 pub mod badges;
 pub mod clipboard;

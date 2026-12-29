@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
-mod ask;
 mod clips;
 mod drop;
 mod guard;
@@ -105,6 +104,7 @@ fn run(trial: bool) {
         guard::start();
         if !how.hands_off {
             install::mend_autostart();
+            install::leave_claude();
         }
     }
     let before = std::panic::take_hook();
