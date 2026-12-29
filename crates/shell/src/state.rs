@@ -17,7 +17,6 @@ use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
-use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::{Cell, RefCell};
@@ -104,8 +103,6 @@ pub enum Menu {
     RecycleBin,
     /// The question before a page of the settings starts over, or with About all of them.
     Reset(Page),
-    /// How much of the limits is on the bar.
-    Limits,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -127,14 +124,13 @@ pub enum Page {
     Search,
     Alerts,
     Keys,
-    Ai,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] =
+        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -158,8 +154,6 @@ pub enum Field {
     Town,
     Github,
     Calendar,
-    /// A file or address with limits.
-    Limits,
     Name,
     /// What the pill says at rest.
     Words,
@@ -200,14 +194,6 @@ pub enum Session {
 
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
-
-/// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Claude {
-    Off,
-    App,
-    Code,
-}
 
 impl Act {
     /// The app that an icon stands for.
@@ -368,7 +354,6 @@ pub enum Act {
     ChooseTool(Tool),
     KeepSettings,
     LoadSettings,
-    Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -684,7 +669,6 @@ pub struct State {
     pub stash: Stash,
     pub screen: ScreenTime,
     pub habits: Habits,
-    pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
@@ -741,7 +725,6 @@ pub struct State {
     pub size: Option<f32>,
     /// The only screen that tells about the newest notification or code; none if all of them do.
     pub told_on: Option<isize>,
-    pub claude_ready: bool,
     pub autostart: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
@@ -873,7 +856,6 @@ impl State {
             stash: Default::default(),
             screen: Default::default(),
             habits: Default::default(),
-            accounts: vec![],
             found: Default::default(),
             github: vec![],
             update: Update::default(),
@@ -910,7 +892,6 @@ impl State {
             only: None,
             size: None,
             told_on: None,
-            claude_ready: false,
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
@@ -1500,10 +1481,10 @@ pub mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (4, 3));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (3, 2));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 4, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 3, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

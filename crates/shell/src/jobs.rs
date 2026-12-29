@@ -1,8 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
-use crate::ask::{self, Audience, Outcome, Who};
 use smooth_core::agents::{Agent, Maker};
 use smooth_core::color::Color;
-use smooth_core::config::{Ai, Config, Tool};
+use smooth_core::config::{Config, Tool};
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
@@ -10,7 +9,6 @@ use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, read_text, Picture, StashKind};
-use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
@@ -19,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -102,9 +100,7 @@ pub enum Msg {
     Towns(u64, Vec<Town>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
-    Limits(Vec<Plan>, Found),
-    /// One of the programs has answered, or a file with limits was written.
-    MoreLimits,
+    Found(Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -468,31 +464,18 @@ pub fn github(link: &Link, user: &str) {
     });
 }
 
-/// Where the status line command leaves what Claude Code told it about an account; the usual one has no name.
-pub fn claude_file(account: &str) -> PathBuf {
-    data_dir().join(if account.is_empty() { "claude.json".into() } else { format!("claude-{account}.json") })
-}
-fn age(p: &Path) -> Option<i64> {
-    Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
-}
-/// What the search for limits came upon.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The programs with agents that have been used on this PC.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Found {
-    /// A change to local sign-in state can mean a different account.
-    pub codex_since: Option<i64>,
-    /// Accounts T3 Code knows; `None` when it is not on this PC.
-    pub t3: Option<usize>,
-    /// The same for Orca.
-    pub orca: Option<usize>,
-    /// The Claude app writes its limits down here.
-    pub claude: bool,
-    /// Accounts in each source of one's own.
-    pub own: Vec<usize>,
-    /// GitHub Copilot has been used on this PC, and OpenCode.
+    pub t3: bool,
     pub copilot: bool,
     pub opencode: bool,
-    /// What came of asking Claude Code and Codex.
-    pub asked: [Outcome; 2],
+}
+pub fn found(link: &Link) {
+    let link = link.clone();
+    thread("found", move || {
+        link.send(Msg::Found(Found { t3: os::agents::here(), copilot: os::copilot::root().is_some(), opencode: os::opencode::database().is_some() }));
+    });
 }
 
 pub fn agents(link: &Link, by: Maker) {
@@ -506,206 +489,6 @@ pub fn agents(link: &Link, by: Maker) {
         link.send(Msg::Agents(by, all, files));
     });
 }
-/// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
-pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
-    let (link, cfg) = (link.clone(), cfg.clone());
-    thread("limits", move || {
-        let Some((all, found)) = read_limits(&cfg) else { return };
-        let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
-        let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
-        // Nobody waits for the answers.
-        link.send(Msg::Limits(all, found));
-        let mut new = false;
-        for (who, wanted, seen) in asks {
-            if wanted {
-                new |= ask::ask(who, seen, by);
-            } else {
-                ask::forget(who);
-            }
-        }
-        if new {
-            link.send(Msg::MoreLimits);
-        }
-    });
-}
-/// Reads the limits the tools left on this computer, and whatever else the settings name. `None` if somebody signed in meanwhile.
-fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
-    let app = claude_app_file();
-    let claude = app.is_some();
-    let mut all = vec![];
-    if cfg.claude {
-        // An account nobody has used for a month is probably gone.
-        let recent = os::util::now() - 30 * 86400;
-        let told = smooth_core::store::claude_files(&data_dir()).into_iter().filter_map(|(account, f)| usage::claude_of(&account, &os::util::read(&f)?, age(&f)?));
-        all.extend(told.filter(|p| p.id == "claude" || p.seen > recent));
-        all.extend(app.and_then(claude_app));
-        all.extend(ask::known(Who::Claude).0.filter(|_| cfg.ask_claude));
-    }
-    let home = cfg.codex.then(codex_home).flatten();
-    let since = || age(&home.as_ref()?.join("auth.json"));
-    let codex_since = since();
-    if let Some(home) = &home {
-        all.extend(codex(home.join("sessions"), codex_since));
-        let (asked, _) = ask::known(Who::Codex);
-        if asked.as_ref().is_some_and(|p| codex_since.is_some_and(|t| p.seen < t)) {
-            ask::forget(Who::Codex);
-        } else {
-            all.extend(asked.filter(|_| cfg.ask_codex));
-        }
-    }
-    let files = os::agents::limits(cfg.t3);
-    let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
-    // It reads all accounts together, so one that stayed behind was removed there.
-    let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
-    t3.retain(|p| p.seen > newest - 86400);
-    let orca = orca_file().map(|f| if cfg.orca { orca(f) } else { vec![] });
-    let mut found = Found {
-        codex_since,
-        t3: files.map(|_| t3.len()),
-        orca: orca.as_ref().map(Vec::len),
-        claude,
-        own: vec![],
-        copilot: os::copilot::root().is_some(),
-        opencode: os::opencode::database().is_some(),
-        asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
-    };
-    all.extend(t3);
-    all.extend(orca.into_iter().flatten());
-    for s in &cfg.sources {
-        let own = match s.starts_with("https://") {
-            true => usage::own(&fetched(s), s, os::util::now()),
-            false => os::util::read(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
-        };
-        found.own.push(own.len());
-        all.extend(own);
-    }
-    // A slow custom source may have kept this worker alive across an account switch.
-    (since() == codex_since).then(|| (usage::in_order(usage::merge(all)), found))
-}
-/// Tells when a file with limits of one's own changes, for as long as the answer is kept. Others may be written all the time next to it.
-pub fn watch_source(link: &Link, path: &str) -> Option<os::files::Watch> {
-    let (link, path) = (link.clone(), PathBuf::from(path));
-    let dir = path.parent()?.to_path_buf();
-    let written = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
-    let mut last = written(&path);
-    os::files::watch(&dir, move || {
-        let now = written(&path);
-        if now != std::mem::replace(&mut last, now) {
-            link.send(Msg::MoreLimits);
-        }
-    })
-}
-/// A page that was asked for before.
-struct Page {
-    url: String,
-    text: String,
-    /// When it came. `None` while somebody is still waiting for it.
-    at: Option<Instant>,
-}
-/// A page, asked for at most every five minutes.
-fn fetched(url: &str) -> String {
-    static KEPT: Mutex<Vec<Page>> = Mutex::new(vec![]);
-    kept(&KEPT, url, || os::web::get(url).unwrap_or_default())
-}
-/// Nobody waits for a page that somebody else is fetching: a server may take very long, and the other limits have nothing to do with it.
-fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> String) -> String {
-    {
-        let mut pages = pages.lock().unwrap();
-        match pages.iter_mut().find(|p| p.url == url) {
-            Some(p) if p.at.is_none_or(|t| t.elapsed().as_secs() < 290) => return p.text.clone(),
-            Some(p) => p.at = None,
-            None => pages.push(Page { url: url.into(), text: String::new(), at: None }),
-        }
-    }
-    let text = get();
-    if let Some(p) = pages.lock().unwrap().iter_mut().find(|p| p.url == url) {
-        (p.text, p.at) = (text.clone(), Some(Instant::now()));
-    }
-    text
-}
-type Dated = (std::time::SystemTime, PathBuf);
-fn orca_file() -> Option<Dated> {
-    let f = PathBuf::from(std::env::var_os("APPDATA")?).join(r"orca\orca-usage-readings.json");
-    Some((f.metadata().ok()?.modified().ok()?, f))
-}
-/// It keeps many readings, so they are only gone through again when there are new ones.
-fn orca(f: Dated) -> Vec<Plan> {
-    static KEPT: Mutex<Option<(Dated, Vec<Plan>)>> = Mutex::new(None);
-    let mut kept = KEPT.lock().unwrap();
-    match &*kept {
-        Some((of, plans)) if *of == f => plans.clone(),
-        _ => {
-            let plans = os::util::read(&f.1).map(|t| usage::orca(&t)).unwrap_or_default();
-            kept.insert((f, plans)).1.clone()
-        }
-    }
-}
-/// In the folder of the Claude app: there is one for each edition of it, including MSIX packages.
-fn claude_app_file() -> Option<Dated> {
-    let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
-    claude_app_file_in(dir("LOCALAPPDATA").as_deref(), dir("APPDATA").as_deref())
-}
-fn claude_app_file_in(local: Option<&Path>, roaming: Option<&Path>) -> Option<Dated> {
-    const NAME: &str = "plan-usage-history.json";
-    let editions = local.into_iter().flat_map(|d| std::fs::read_dir(d.join("Claude-Data")).into_iter().flatten().flatten().map(|e| e.path()));
-    let msix = local.into_iter().flat_map(|d| {
-        std::fs::read_dir(d.join("Packages"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with("claude_"))
-            .map(|e| e.path().join(r"LocalCache\Roaming\Claude"))
-    });
-    let files = editions.chain(msix).chain(roaming.map(|d| d.join("Claude"))).map(|d| d.join(NAME));
-    files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
-}
-fn claude_app(f: Dated) -> Option<Plan> {
-    // It is written a few times an hour and looked at more often.
-    static KEPT: Mutex<Option<(Dated, String)>> = Mutex::new(None);
-    let mut kept = KEPT.lock().unwrap();
-    if kept.as_ref().is_none_or(|k| k.0 != f) {
-        let text = os::util::read(&f.1)?;
-        *kept = Some((f, text));
-    }
-    usage::claude_app(&kept.as_ref()?.1, os::util::now())
-}
-fn codex_home() -> Option<PathBuf> {
-    std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
-}
-fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
-    use std::io::{Read, Seek, SeekFrom};
-    // Year, month, day: the newest folders are the last ones by name.
-    let newest = |p: &PathBuf| {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        v.sort();
-        v.reverse();
-        v
-    };
-    let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
-    let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.truncate(12);
-    // Nothing has to be read again while none of them has grown.
-    type Seen = (Option<i64>, Vec<(PathBuf, u64)>);
-    static KEPT: Mutex<Option<(Seen, Option<Plan>)>> = Mutex::new(None);
-    let seen = (since, files.iter().map(|(_, f)| (f.clone(), f.metadata().map_or(0, |m| m.len()))).collect());
-    let mut kept = KEPT.lock().unwrap();
-    if let Some((_, plan)) = kept.as_ref().filter(|k| k.0 == seen) {
-        return plan.clone();
-    }
-    let plan = usage::newest_codex(&files, since, |f| {
-        // The limits are repeated all the time, so the end of the file is enough.
-        let mut f = std::fs::File::open(f).ok()?;
-        let len = f.metadata().ok()?.len();
-        f.seek(SeekFrom::Start(len.saturating_sub(512 << 10))).ok()?;
-        let mut b = vec![];
-        f.take(512 << 10).read_to_end(&mut b).ok()?;
-        Some(b)
-    });
-    *kept = Some((seen, plan.clone()));
-    plan
-}
-
 static LOOK: AtomicU64 = AtomicU64::new(0);
 /// The longer side of the small picture of a desktop.
 const SMALL: f32 = 480.0;
@@ -773,65 +556,4 @@ pub fn load_settings(link: &Link) {
             link.send(Msg::Loaded(std::fs::read_to_string(p).ok().and_then(|t| Config::given(&t)).map(Box::new)));
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn claude_app_file_finds_msix_and_picks_newest() {
-        let base = std::env::temp_dir().join(format!("smooth-claude-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let local = base.join("Local");
-        let roaming = base.join("Roaming");
-        let old = roaming.join("Claude");
-        let msix = local.join("Packages").join("Claude_pzs8sxrjxfjjc").join("LocalCache").join("Roaming").join("Claude");
-        let other = local.join("Packages").join("Other_abc").join("LocalCache").join("Roaming").join("Claude");
-        for d in [&old, &msix, &other] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        std::fs::write(old.join("plan-usage-history.json"), "{}").unwrap();
-        // Ensure a distinct newer timestamp for the MSIX file.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let expected = msix.join("plan-usage-history.json");
-        std::fs::write(&expected, "{}").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(other.join("plan-usage-history.json"), "{}").unwrap();
-
-        let found = claude_app_file_in(Some(&local), Some(&roaming)).map(|(_, p)| p);
-        assert_eq!(found, Some(expected));
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-    #[test]
-    fn looks_at_orca_again_when_it_wrote_something() {
-        let f = std::env::temp_dir().join(format!("smooth-orca-{}.json", std::process::id()));
-        let used = |used: i64, secs: u64| {
-            std::fs::write(&f, format!(r#"{{"series":{{"local|codex|default|weekly":{{"points":[[100,{used},500]]}}}}}}"#)).unwrap();
-            orca((std::time::UNIX_EPOCH + Duration::from_secs(secs), f.clone()))[0].windows[0].used
-        };
-        assert_eq!((used(15, 1), used(20, 1), used(20, 2)), (15.0, 15.0, 20.0));
-        let _ = std::fs::remove_file(f);
-    }
-    #[test]
-    fn a_slow_server_holds_up_nobody_else() {
-        let pages = Mutex::new(vec![]);
-        kept(&pages, "slow", || {
-            // While this one is still on its way.
-            assert_eq!(kept(&pages, "quick", || "b".into()), "b");
-            assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "");
-            "a".into()
-        });
-        for (url, text) in [("slow", "a"), ("quick", "b")] {
-            assert_eq!(kept(&pages, url, || unreachable!("asked for again too soon")), text);
-        }
-        // Once it is old it is fetched again, and until then the last answer counts.
-        pages.lock().unwrap()[0].at = Instant::now().checked_sub(std::time::Duration::from_secs(300));
-        let text = kept(&pages, "slow", || {
-            assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "a");
-            "c".into()
-        });
-        assert_eq!(text, "c");
-    }
 }

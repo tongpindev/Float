@@ -15,7 +15,7 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ## What it does
 
-**The bar** has one island per thing: apps, date and weather, AI plan limits, GitHub activity, screen time, wallpaper.
+**The bar** has one island per thing: apps, date and weather, GitHub activity, screen time, wallpaper.
 Drag islands and apps to reorder them, within the middle of the bar or to one of its ends, or put them all on one strip of glass from
 side to side. Pull an island off the bar and it stays wherever you drop it on the screen; push it back in and it is one of the row again. Icons grow under the pointer, windows show live previews
 that can be dragged to where the window should go, a program that wants you turns amber. It appears on every screen, at
@@ -59,12 +59,6 @@ searched with the engine you like, or with an address of your own.
 
 **On a touch screen** a tap is a click, a finger that rests opens the menu, and lists scroll with it and go on when they are pushed.
 Tapping a text field calls the keyboard of Windows, and the bar and its panels move above it.
-
-**AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
-quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
-this pace. Those who want more on the bar can have a ring with the symbol of the service for each account, numbers, names, and the session together
-with the week. With many accounts the panel can put those of one service together. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, Orca, or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
@@ -221,52 +215,12 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | Lyrics | title and artist of each song you play, once, to [LRCLIB](https://lrclib.net) |
-| AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
-leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app, Codex and, if you
-switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
-also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
+leaves out what password managers mark as private, and text that looks like an access key. Smooth never signs in anywhere,
 and never reads the keys of another program. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
-
-## Several accounts of Claude Code
-
-If you keep them apart with `CLAUDE_CONFIG_DIR`, each account shows up on its own, named after its folder: `.claude-work` is *Claude work*.
-Smooth connects one folder by itself. For the others, copy the `statusLine` part of that `settings.json` into theirs. Claude Code inside
-WSL can use the same command, with the path of Linux and `WSLENV=CLAUDE_CONFIG_DIR` in front of it.
-
-## Limits from anywhere
-
-*Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
-can put a limit on the bar:
-
-```json
-{
-  "name": "Budget",
-  "windows": [{ "label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200 }]
-}
-```
-
-`used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
-may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again as soon as it changes, an address every five minutes.
-
-Where you pay by use there is no share, only what is left. Give that instead, or next to the windows:
-
-```json
-[
-  { "name": "API", "balance": 12.40, "currency": "USD" },
-  { "name": "Work", "maker": "Claude", "windows": [{ "label": "Spending", "used": 250, "of": 1000, "currency": "USD" }] }
-]
-```
-
-`currency` is a code of three letters, or a word such as `credits`. `maker` names the service an account belongs to, so that accounts of one
-service stand together. What [DeepSeek](https://api-docs.deepseek.com/api/get-user-balance/) and
-[OpenRouter](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) answer to a question for the balance is understood as
-it is: a script that asks them every now and then and saves the answer is enough. The key stays with that script; Smooth has no place for one,
-and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
-that one, because Google does not want other programs to.
 
 ## Known limits
 

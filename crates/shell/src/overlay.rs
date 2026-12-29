@@ -1644,7 +1644,7 @@ mod tests {
             for what in [What::Quick(Quick::Main), What::Weather] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
             }
-            for i in [Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
+            for i in [Island::Github, Island::ScreenTime, Island::Wallpaper] {
                 assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i), "{i:?}");
             }
             assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);
@@ -1658,7 +1658,7 @@ mod tests {
         // An upright bar is too narrow to grow into a panel.
         for edge in [Edge::Left, Edge::Right] {
             st.cfg.bar.edge = edge;
-            assert_eq!([What::Home, What::Quick(Quick::Main), What::Widget(Island::Ai)].map(|w| grows_from(&st, &w)), [None; 3]);
+            assert_eq!([What::Home, What::Quick(Quick::Main), What::Widget(Island::Github)].map(|w| grows_from(&st, &w)), [None; 3]);
         }
     }
     #[test]

@@ -6,12 +6,11 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Count, DateShows, Desks, Detail, Edge, Island, Marks, Percentage, Several, Showing, StartButton, Status, Symbol};
+use smooth_core::config::{AtRest, DateShows, Desks, Edge, Island, Marks, Percentage, Several, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr};
 use smooth_core::stash::StashKind;
-use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
 use smooth_platform::tray::Pace;
@@ -143,8 +142,6 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
         s.tip = match i {
-            // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
@@ -165,15 +162,6 @@ pub fn offered(st: &State) -> Option<u64> {
 /// What an island says, in words.
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     match i {
-        Island::Ai => {
-            let all: Vec<_> = on_bar(st)
-                .flat_map(|(p, all)| {
-                    let b = p.balance.as_ref().filter(|_| all.is_empty()).map(|b| format!("{}: {}", p.name, tr("{} left").replace("{}", &b.text())));
-                    all.into_iter().map(|w| format!("{} {}: {}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used))).chain(b)
-                })
-                .collect();
-            all.join(", ")
-        }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => format!("{}, {}", degrees(st, w.temp), super::widgets::sky_name(w.sky)),
@@ -200,7 +188,6 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -209,49 +196,8 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     }
 }
 
-/// The AI accounts on the bar, each with the limits that stand for it. One that has none has a balance.
-fn on_bar(st: &State) -> impl Iterator<Item = (&Plan, Vec<Window>)> {
-    st.accounts.iter().zip(seats(&st.cfg.ai, &st.accounts)).filter(|x| x.1 == Showing::Bar).map(|(p, _)| (p, p.shown(&st.cfg.ai, utc(st))))
-}
-/// Limits around each other, the first one outside, in this colour until one is nearly used up.
-fn limit_rings(ui: &Ui, r: Rect, all: &[Window], radius: f32, width: f32, quiet: Color) {
-    for (i, w) in all.iter().enumerate() {
-        let (c, v) = (&ui.c, w.used / 100.0);
-        let col = if v > 0.8 { load_color(c, v) } else { quiet };
-        ui.p.ring(r.cx(), r.cy(), radius - (width + 1.4) * i as f32, width, ui.st.cfg.ai.shown(v), col, load_track(c, v));
-    }
-}
-
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
-}
-pub fn load_color(c: &Palette, v: f32) -> Color {
-    if v > 0.92 {
-        c.bad
-    } else if v > 0.8 {
-        c.warn
-    } else {
-        c.accent
-    }
-}
-/// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
-pub fn load_track(c: &Palette, v: f32) -> Color {
-    if v > 0.8 {
-        load_color(c, v).alpha(0.3)
-    } else {
-        c.track
-    }
-}
-pub fn words(ai: &Ai) -> &'static str {
-    if ai.count == Count::Left {
-        tr("{} left")
-    } else {
-        tr("{} used")
-    }
-}
-/// How far a limit is used, in words.
-pub fn limit(ai: &Ai, used: f32) -> String {
-    words(ai).replace("{}", &percent(ai.shown(used / 100.0)))
 }
 
 pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
@@ -586,71 +532,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let (before, after) = if f.down { (8.0, 9.0) } else { (10.0, 14.0) };
     f.gap(before);
     match i {
-        Island::Ai => {
-            let cfg = &st.cfg.ai;
-            // Small things, quiet until a limit is nearly used up. The rest is a click away.
-            let quiet = matches!(cfg.detail, Detail::Rings | Detail::Apart);
-            let marks = matches!(cfg.detail, Detail::Apart | Detail::Marks);
-            // The rings, their lines, and the mark in them.
-            let (size, width, mark) = match (marks, cfg.both) {
-                (true, true) => (29.0, 2.2, 11.0),
-                (true, false) => (26.0, 2.3, 13.0),
-                (false, both) if quiet || both => (23.5, 2.3, 0.0),
-                _ => (20.0, 3.0, 0.0),
-            };
-            let mut all: Vec<_> = on_bar(st).filter(|(p, w)| !w.is_empty() || p.balance.is_some()).map(|(p, w)| (Some(p), w)).collect();
-            if cfg.detail == Detail::Rings && !cfg.both {
-                let first: Vec<_> = all.iter().filter_map(|x| x.1.first().cloned()).take(3).collect();
-                all.retain(|x| x.1.is_empty());
-                if !first.is_empty() {
-                    all.insert(0, (None, first));
-                }
-            }
-            if all.is_empty() {
-                if f.down {
-                    f.add(24.0, |ui, r| ui.p.icon(g::BOLT, r, 15.0, c.dim));
-                } else {
-                    f.icon(g::BOLT, 14.0, c.dim);
-                    f.gap(7.0);
-                    f.text(tr("AI limits"), 12.5, 400, c.dim);
-                }
-            }
-            let edge = (f.h - size) / 2.0;
-            for (i, (p, windows)) in all.iter().enumerate() {
-                let ringed = !windows.is_empty();
-                match i {
-                    0 if quiet && ringed => f.x = edge,
-                    0 => f.gap(if f.down { 3.0 } else { 0.0 }),
-                    _ => f.gap(if quiet && ringed { 8.0 } else { 12.0 }),
-                }
-                let mark = if ringed { mark } else { 16.0 };
-                if ringed || marks {
-                    f.add(if ringed { size } else { mark }, |ui, r| {
-                        limit_rings(ui, r, windows, (size - width) / 2.0, width, if quiet { c.dim } else { c.accent });
-                        if let Some(p) = p.filter(|_| marks) {
-                            super::marks::draw(ui.p, &p.maker, r.center(mark, mark), c.text);
-                        }
-                    });
-                }
-                let Some(p) = p.filter(|_| !(quiet && ringed)) else { continue };
-                f.step(if ringed || marks { 7.0 } else { 0.0 });
-                if cfg.detail == Detail::Names && !f.down {
-                    f.text(&p.name, 12.5, 400, c.dim);
-                    f.gap(5.0);
-                }
-                for (i, w) in windows.iter().enumerate() {
-                    f.step(if i > 0 { 6.0 } else { 0.0 });
-                    f.sized(&percent(cfg.shown(w.used / 100.0)), &percent(1.0), 13.0, 600, if i > 0 { c.dim } else { c.text });
-                }
-                if let Some(b) = p.balance.as_ref().filter(|_| !ringed) {
-                    f.text(&b.text(), 13.0, 600, if b.amount > 0.0 { c.text } else { c.bad });
-                }
-            }
-            if quiet && all.last().is_some_and(|x| !x.1.is_empty()) {
-                f.x += edge;
-                return;
-            }
-        }
         // The week is a line below the number.
         Island::Github if f.down => {
             let (today, week) = week(st, day);
@@ -1490,13 +1371,6 @@ mod tests {
             assert!(w[0] == w[1] && w[1] == w[2], "{w:?}");
         }
         assert_eq!((desk_name(&st, 0), desk_name(&st, 1)), ("Desktop 1".into(), "2 · Work".into()));
-    }
-
-    #[test]
-    fn a_limit_says_whether_it_is_used_or_left() {
-        use super::*;
-        let says = |count| limit(&Ai { count, ..Default::default() }, 62.0);
-        assert_eq!((says(Count::Used), says(Count::Left)), ("62% used".into(), "38% left".into()));
     }
 
     #[test]

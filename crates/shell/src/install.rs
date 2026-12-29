@@ -185,19 +185,13 @@ pub fn failed(e: &Error) {
     }
 }
 
-// Claude Code tells its status line command how much of the limits is used. Being that command
-// is the documented way to know, and needs no access to the user's account.
+// Smooth once was the status line command of Claude Code, to read the limits of its plan. It no longer reads them, and only takes
+// back what it wrote there.
 
 const FLAG: &str = "--claude-statusline";
 
 fn claude_settings() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| folder("USERPROFILE", ".claude")).join("settings.json")
-}
-/// Whose limits a status line tells. Who has several accounts gives each a folder of its own; the usual one is where every program is sent.
-fn claude_account() -> String {
-    let usual = util::reg_text(HKEY_CURRENT_USER, "Environment", "CLAUDE_CONFIG_DIR").map_or_else(|| folder("USERPROFILE", ".claude"), PathBuf::from);
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).filter(|d| *d != usual);
-    dir.map_or(String::new(), |d| smooth_core::usage::claude_account(&d.to_string_lossy()))
 }
 /// How the settings of Claude Code were before Smooth first changed them.
 fn before_us(settings: &Path) -> PathBuf {
@@ -227,48 +221,28 @@ fn write_settings(m: serde_json::Map<String, serde_json::Value>) -> Result<(), S
 fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
     m.get("statusLine")?.get("command")?.as_str()
 }
-/// Connected, and to a copy of Smooth that is still there: whoever moves or deletes it can connect again.
-pub fn claude_ready() -> bool {
-    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file())))
-}
 /// Which copy of Smooth a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
 fn copy(line: &str) -> Option<&Path> {
     let before = line.split_once(FLAG)?.0.trim();
     let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
     (Path::new(p).is_absolute() && !p.contains('"') && p.matches(':').count() == 1).then_some(Path::new(p))
 }
-/// Called only when the user asks for it.
-pub fn claude_setup() -> Result<(), String> {
-    let mut m = read_settings()?;
-    let p = claude_settings();
-    if !p.parent().is_some_and(|d| d.is_dir()) {
-        return Err(tr("Claude Code was not found on this computer").into());
+/// After an update from a version that read the limits. A command somebody has put around ours stays; it goes on working.
+pub fn leave_claude() {
+    if read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| copy(l).is_some())) {
+        let _ = claude_undo();
+    } else {
+        forget_claude();
     }
-    match line_of(&m) {
-        Some(c) if c.contains(FLAG) => {}
-        Some(c) => write_atomic(&earlier_line(), c.as_bytes()).map_err(|e| e.to_string())?,
-        None => {
-            let _ = std::fs::remove_file(earlier_line());
-        }
-    }
-    let copy = before_us(&p);
-    if p.exists() && !copy.exists() {
-        std::fs::copy(&p, &copy).map_err(|e| e.to_string())?;
-    }
-    // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
-    let path = util::short_path(&exe()).replace('\\', "/");
-    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
-    let mut line = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
-    line.insert("type".into(), "command".into());
-    line.insert("command".into(), format!("{path} {FLAG}").into());
-    m.insert("statusLine".into(), line.into());
-    write_settings(m)
 }
-/// Give the user their own status line back, and forget what Claude Code told.
-pub fn claude_undo() -> Result<(), String> {
+fn forget_claude() {
     for (_, f) in smooth_core::store::claude_files(&util::data_dir()) {
         let _ = std::fs::remove_file(f);
     }
+}
+/// Give the user their own status line back, and forget what Claude Code told.
+fn claude_undo() -> Result<(), String> {
+    forget_claude();
     let mut m = read_settings()?;
     if !line_of(&m).is_some_and(|c| c.contains(FLAG)) {
         return Ok(());
@@ -294,15 +268,11 @@ fn git_bash() -> Option<PathBuf> {
     told.into_iter().chain(found.map(|d| d.join("bash.exe"))).find(|p| p.is_file())
 }
 
-/// The status line itself: remember the limits, then print what the user's own line prints.
+/// The status line for whoever still has it in the settings of another account: what the user's own line prints, or else the name of
+/// the model.
 pub fn claude_line() {
     let mut json = String::new();
     let _ = std::io::stdin().read_to_string(&mut json);
-    let plan = smooth_core::usage::claude(&json, util::now());
-    let file = crate::jobs::claude_file(&claude_account());
-    if let Some(note) = smooth_core::usage::claude_note(&std::fs::read_to_string(&file).unwrap_or_default(), &json) {
-        let _ = write_atomic(&file, note.as_bytes());
-    }
     if let Ok(line) = std::fs::read_to_string(earlier_line()) {
         let bash = (std::env::var_os("MSYSTEM").is_some() || std::env::var_os("SHELL").is_some()).then(git_bash).flatten();
         let args = if bash.is_some() { &["-c"][..] } else { &["-NoProfile", "-Command"][..] };
@@ -317,13 +287,7 @@ pub fn claude_line() {
         }
     }
     let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-    let ai = smooth_core::config::Config::load(&crate::app::file("config.toml")).ai;
-    let what = if ai.count == smooth_core::config::Count::Left { "left" } else { "used" };
-    let mut out = v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude").to_string();
-    for w in plan.iter().flat_map(|p| &p.windows) {
-        out += &format!(" · {} {:.0}% {what}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
-    }
-    println!("{out}");
+    println!("{}", v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude"));
 }
 
 #[cfg(test)]
